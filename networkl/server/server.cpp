@@ -1,76 +1,232 @@
 #include "server.hpp"
 
-
-std::vector<std::vector<uint8_t>> Server::recv_all(int scket, int& bytes_processed) {
-    std::vector<std::vector<uint8_t>> frames;
-    std::vector<uint8_t> frame;
-    std::vector<uint8_t> temp_buffer(512);
-    size_t bytes_to_processed = 0;
-    int total_bytes_processed = 0;
-    PacketReader pr(temp_buffer);
+int Server::run(std::uint16_t port) {
+    bool running = 1;
 
 
-    while (true) {
-        pollfd pfd;
-        pfd.fd = scket;
-        pfd.events = POLLIN;
-        // 2ms timeout. otherwise cpu is frying fkn reached 101celcius
-        int ret = poll(&pfd, 1, 2);
+    listening_socket = this->initialize_server(port);
 
-        if (ret < 0) {
-            perror("poll");
-            break;
-        }
+    listening_pfd.events = POLLIN;
+    listening_pfd.fd = listening_socket;
+    pollfds.push_back(listening_pfd);
 
-        if (ret == 0)
-            break;
+    while (running) {
+        poll_recv_events();
+        update_states();
+        broadcast_game_state();
+    }
+    return 0;
+    std::cout << server_loop << std::endl;
+}
 
-        if (pfd.revents & POLLIN) {
-            int received = recv(scket, temp_buffer.data() + bytes_to_processed, 512 - bytes_to_processed, 0);
+int Server::update_states() {
+    for (auto& client : clients) {
 
-            //in order not to overwrite the 0.5 frame in 1.5 frame and etc.
-            if (received > 0)
-                bytes_to_processed += received;
+        auto it = std::find_if(player_states.begin(), player_states.end(), [&](const playerState& player_state) {
+            return player_state.id == client.cl_id;
+            });
 
+        if (it != player_states.end()) {
+            position& prev_char_pos = it->get_player_position();
+            std::cout << "player id " << client.cl_id << " player pos x: " << prev_char_pos.x << " y: " << prev_char_pos.y << std::endl;
+            //std::cout << "receiving bytes successfull, received bytes: " << bytes_processed << " received movement flag: " << std::bitset<8>(playerinput_flag_list.at(p_state.id).data().at(5)) << std::endl;
 
-            //what if i takes bytes in range 0-3. program will be looped forever.
-            while (bytes_to_processed >= 4) {
-                size_t frame_length = (pr.read_uint32_at(0) + 4 + 1);
+            std::cout << "player input flag list size = " << playerinput_flag_list.size() << std::endl;
+            //for all inputs
 
-                if (bytes_to_processed < frame_length)
-                    break;
-
-                if (bytes_to_processed >= frame_length) {
-                    frame.insert(frame.begin(), temp_buffer.begin(), temp_buffer.begin() + frame_length);
-                    temp_buffer.erase(temp_buffer.begin(), temp_buffer.begin() + frame_length);
-                    temp_buffer.resize(temp_buffer.size() + frame_length);
-                    bytes_to_processed -= frame_length;
-                    total_bytes_processed += frame_length;
-                }
-
-                if (frame.size() == frame_length) {
-                    frames.push_back(frame);
-                    frame.clear();
-                }
-
+            std::cout << "pending input flags = " << client.pending_input_flags.size() << std::endl;
+            for (auto& pending_input_flag : client.pending_input_flags) {
+                handle_playerstate(pending_input_flag, *it);
             }
+            client.pending_input_flags.clear();
 
-            if (received == 0) {
-                //std::cout << "frame bitti mk gelmiyo dahaaaa " << std::endl;
-                close(scket);
-                break;
-            }
-
-            if (received == -1) {
-                perror("recv");
-                std::exit(1);
-            }
-
-            //std::cout << "received bytes = " << total_received_bytes << " remaining bytes = " << bytes_to_receive << std::endl;  
         }
 
     }
-    bytes_processed = total_bytes_processed;
+
+    return 1;
+}
+
+int Server::broadcast_game_state() {
+
+    for (const auto& client : clients) {
+        sent_res = send_playersnapshot_to_client(client.skt_fd, player_states);
+    }
+
+    if (sent_res > 0) {
+        std::cout << "sending playerstate is successfull, sent bytes: " << sent_res << std::endl;
+    }
+
+    return 1;
+}
+
+int Server::poll_recv_events() {
+
+    int ret = poll(pollfds.data(), pollfds.size(), -1);
+
+    if (ret < 0)
+        return -1;
+
+    //new client making a connection
+    if (pollfds[0].revents & POLLIN) {
+        sockaddr_storage their_addr;
+        socklen_t their_size = sizeof(their_addr);
+        int new_fd = accept(listening_socket, reinterpret_cast<sockaddr*>(&their_addr), &their_size);
+
+        if (new_fd >= 0) {
+            int flags = fcntl(new_fd, F_GETFL, 0);
+            if (flags != -1) {
+                fcntl(new_fd, F_SETFL, flags | O_NONBLOCK);
+            }
+
+            clientConnection cc{
+           .skt_fd = new_fd,
+           .cl_id = next_client_id++,
+           .pfd_index = 0,
+           .pending_input_flags = {},
+           .temp_buffer = {},
+           .read_pos = 0
+            };
+
+            cc.temp_buffer.resize(512);
+
+            float x = rand() % 100;
+            float y = rand() % 100;
+
+            playerState t_pstate({ cc.cl_id, x,y });
+            player_states.push_back(t_pstate);
+
+            pollfd cl_pfd{};
+            cl_pfd.events = POLLIN;
+            cl_pfd.fd = new_fd;
+            cc.pfd_index = pollfds.size();
+
+            pollfds.push_back(cl_pfd);
+            clients.push_back(cc);
+
+            //sending snapshots to new connection client.
+            send_playeridtoclient(new_fd, cc.cl_id);
+            send_playersnapshot_to_client(new_fd, player_states);
+
+            // sending new client's snapshots to existing clients.
+            for (size_t i = 0; i < clients.size() - 1; i++) {
+                send_playeridtoclient(clients[i].skt_fd, cc.cl_id);
+            }
+
+            std::cout << "client #" << cc.cl_id << " has joined the game!\n";
+        }
+    }
+
+    for (size_t i = 0; i < clients.size();) {
+        auto& client = clients[i];
+
+        std::cout << "client pfd indx = " << client.pfd_index << std::endl;
+        std::cout << "polfds size = " << pollfds.size() << std::endl;
+        if (pollfds.at(client.pfd_index).revents & (POLLIN | POLLERR | POLLHUP)) {
+
+            receive_buffer = recv_all(client.skt_fd, client.temp_buffer, client.read_pos, 0);
+
+            if (connection_status == ConnectionStatus::OK) {
+
+                auto msgs = crbs_to_msg(receive_buffer);
+
+                client.pending_input_flags.insert(client.pending_input_flags.end(),
+                    std::make_move_iterator(msgs.begin()),
+                    std::make_move_iterator(msgs.end()));
+
+                std::cout << "input from fd=" << client.skt_fd
+                    << " player_id=" << client.cl_id
+                    << '\n';
+
+            }
+
+            else if (connection_status == ConnectionStatus::Left) {
+                std::cout << "client #" << client.cl_id << " has left the game!" << std::endl;
+                remove_client(i);
+                continue;
+            }
+
+            else if (connection_status == ConnectionStatus::Disconnected) {
+                std::cout << "client #" << client.cl_id << " has been disconnected from the game!" << std::endl;
+                remove_client(i);
+                continue;
+            }
+
+            else if (connection_status == ConnectionStatus::ClosedPacketTooLarge) {
+                std::cout << "client #" << client.cl_id << " connection has been closed!" << std::endl;
+                remove_client(i);
+                continue;
+            }
+        }
+        i++;
+    }
+
+    return 1;
+}
+
+
+std::vector<std::vector<uint8_t>> Server::recv_all(int& scket, std::vector<uint8_t>& temp_buffer, std::size_t& read_pos, int timeout) {
+    std::vector<std::vector<uint8_t>> frames;
+    std::vector<uint8_t> frame;
+    PacketReader pr(temp_buffer);
+
+    while (true) {
+
+        int received = recv(scket, temp_buffer.data() + read_pos, 512 - read_pos, timeout);
+
+        //in order not to overwrite the 0.5 frame in 1.5 frame and etc.
+        if (received > 0)
+            read_pos += received;
+
+
+        //what if i takes bytes in range 0-3. program will be looped forever.
+        while (read_pos >= 4) {
+            //payload + sizeof(length) + sizeof(type) + sizeof(count) it should be.
+            size_t frame_length = (pr.read_uint32_at(0) + 4 + 1);
+
+            if (frame_length > ServerConstrains::MAX_FRAME_SIZE) {
+                connection_status = ConnectionStatus::ClosedPacketTooLarge;
+                return frames;
+            }
+
+            if (read_pos < frame_length)
+                break;
+
+            if (read_pos >= frame_length) {
+                frame.insert(frame.begin(), temp_buffer.begin(), temp_buffer.begin() + frame_length);
+                temp_buffer.erase(temp_buffer.begin(), temp_buffer.begin() + frame_length);
+                temp_buffer.resize(temp_buffer.size() + frame_length);
+                read_pos -= frame_length;
+            }
+
+            if (frame.size() == frame_length) {
+                frames.push_back(frame);
+                frame.clear();
+            }
+
+        }
+
+        if (received == 0) {
+            //std::cout << "frame bitti mk gelmiyo dahaaaa " << std::endl;
+            connection_status = ConnectionStatus::Left;
+            break;
+        }
+        else if (received < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                connection_status = ConnectionStatus::OK;
+                break;
+            }
+            if (errno == EINTR)
+                continue;
+
+            connection_status = ConnectionStatus::Disconnected;
+            break;
+        }
+
+        //std::cout << "received bytes = " << total_received_bytes << " remaining bytes = " << bytes_to_receive << std::endl;  
+
+    }
+
     return frames;
 }
 
@@ -95,9 +251,14 @@ ssize_t Server::send_all(int socket, const Message& msg) {
 
     while (total_bytes_sent < bytes_to_send) {
 
-        ssize_t bytes_sent = send(socket, buffer.data() + total_bytes_sent, bytes_to_send - total_bytes_sent, 0);
+        ssize_t bytes_sent = send(socket, buffer.data() + total_bytes_sent, bytes_to_send - total_bytes_sent, MSG_NOSIGNAL);
 
         if (bytes_sent == -1) {
+            if (errno == EPIPE) {
+                std::cout << "send error" << std::endl;
+                close(socket);
+                return -1;
+            }
             perror("sent");
             return -1;
         }
@@ -127,17 +288,16 @@ void Server::handle_playerstate(Message& msg, playerState& p_state) {
 
     //std::cout << "readed movementflag at calculate_char_pos: " << std::bitset<8>(movementflag) << std::endl;
 
-    int speed = 10;
+
     for (int i = 0; i < 5; i++) {
         // 00011111 shiftwasd 
         std::uint8_t bit_i = movementflag & (1 << i);
         //std::cout << "movementflag in for: " << std::bitset<8>(movementflag) << std::endl;
         //std::cout << "bit_i = " << std::bitset<8>(bit_i) << std::endl;
         //std::cout << "i = " << i << std::endl;
-        speed = 10;
         //fkn compiler says == has high precedence than & okay i already want to do == first fkn keeps giving warning
         if ((i == 4) << i & bit_i)
-            speed = 20;
+            speed = 10;
         if ((i == 0) << i & bit_i) {
             //std::cout << " d is working " << std::endl;
             p_state.playerpos.x += speed;
@@ -167,10 +327,10 @@ void Server::handle_playerstate(Message& msg, playerState& p_state) {
     // bit_i is holding. with this they have become equal and i finally check them correctly.
 
     std::cout << "calculated pos x: " << p_state.playerpos.x << " y: " << p_state.playerpos.y << std::endl;
-
+    speed = 6;
 }
 
-int Server::initialize_server() {
+int Server::initialize_server(std::uint16_t port) {
     std::cout << "calisiyom lan ben " << std::endl;
     //hints for the use of telling what kind of connection we want to build
     addrinfo hints{};
@@ -182,35 +342,49 @@ int Server::initialize_server() {
     addrinfo* server_info{};
 
     // getting informations to create a socket.
-    int res = getaddrinfo(nullptr, "1280", &hints, &server_info);
-    if (res == -1)
-        perror("getaddrinfo");
-    int sckt = 0;
-    if (res == 0)
-        // creating a socket which is a kernel communication object to manage communications at endpoint,
-        // and we create it with the hint informations which we gave them above to determine what kind of connection we want.
-        sckt = socket(server_info->ai_family, server_info->ai_socktype, server_info->ai_protocol);
-    if (sckt == -1)
-        perror("socket");
+    int res = getaddrinfo(nullptr, std::to_string(port).c_str(), &hints, &server_info);
+    if (res != 0) {
+        std::cerr << gai_strerror(res) << std::endl;
+        return -1;
+    }
 
+    // creating a socket which is a kernel communication object to manage communications at endpoint,
+    // and we create it with the hint informations which we gave them above to determine what kind of connection we want.
+    int sckt = socket(server_info->ai_family, server_info->ai_socktype, server_info->ai_protocol);
+
+    if (sckt == -1) {
+        perror("socket");
+        freeaddrinfo(server_info);
+        return -1;
+    }
 
     int reuse = 1;
     if (setsockopt(sckt, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
-        std::cout << "soreuseaddr = " << reuse << std::endl;
         perror("setsockopt(SO_REUSEADDR) failed");
+        std::cout << "soreuseaddr = " << reuse << std::endl;
         close(sckt);
+        freeaddrinfo(server_info);
+        return -1;
     }
 
     // binding endpoint with the kernel
     int bnd = bind(sckt, server_info->ai_addr, server_info->ai_addrlen);
 
-    if (bnd == -1)
+    if (bnd == -1) {
         perror("bind");
+        close(sckt);
+        freeaddrinfo(server_info);
+        return -1;
+    }
 
-    int lsn = listen(sckt, 5);
+    freeaddrinfo(server_info);
+    int lsn = listen(sckt, SOMAXCONN);
 
-    if (lsn == -1)
+    if (lsn == -1) {
         perror("listen");
+        close(sckt);
+        return -1;
+    }
 
 
     return sckt;
@@ -238,21 +412,24 @@ int Server::send_playerstate_to_client(const unsigned int& client_socket, player
     return res;
 }
 
-int Server::send_playerstatevector_to_client(const unsigned int& client_socket, std::vector<playerState>& pstates) {
+int Server::send_playersnapshot_to_client(const unsigned int& client_socket, std::vector<playerState>& pstates) {
 
-    int total_res = 0;
+    Message p_snapshot(messageType::playerSnapshot);
+
+    uint8_t count = static_cast<uint8_t>(pstates.size());
+    p_snapshot.write(count);
+
     for (size_t i = 0; i < pstates.size(); i++) {
-        int res = send_playerstate_to_client(client_socket, pstates[i]);
-        //std::cout << "res = " << res << "\n";
-        if (res < 0) {
-            std::cout << "some playerstates cant be sent!" << std::endl;
-            return -1;
-        }
-
-        total_res += res;
+        p_snapshot.write(pstates[i].id);
+        p_snapshot.write(pstates[i].playerpos.x);
+        p_snapshot.write(pstates[i].playerpos.y);
     }
 
-    return total_res;
+    p_snapshot.finalize();
+
+    int res = send_all(client_socket, p_snapshot);
+
+    return res;
 }
 
 std::vector<Message> Server::crbs_to_msg(const std::vector<std::vector<uint8_t>>& frames_buffer) {
@@ -314,6 +491,26 @@ std::vector<Message> Server::crbs_to_msg(const std::vector<std::vector<uint8_t>>
             break;
         }
 
+        case messageType::playerSnapshot: {
+            pr.read_uint32(); //length
+            pr.read_uint8(); //type
+            uint8_t count = pr.read_uint8(); //count
+
+            msg.write(count);
+            for (int i = 0; i < count; i++) {
+                uint8_t id = pr.read_uint8();
+                float pos_x = pr.read_float();
+                float pos_y = pr.read_float();
+
+                msg.write(id);
+                msg.write(pos_x);
+                msg.write(pos_y);
+            }
+
+            msg.finalize();
+            break;
+        }
+
         case messageType::playerID: {
             pr.read_uint32(); //length
             pr.read_uint8();  //type
@@ -332,3 +529,31 @@ std::vector<Message> Server::crbs_to_msg(const std::vector<std::vector<uint8_t>>
     return msg_vector;
 }
 
+void Server::remove_client(uint32_t cl_index) {
+    close(clients[cl_index].skt_fd);
+    uint32_t removal_index = clients[cl_index].cl_id;
+    uint32_t pollfd_index = clients[cl_index].pfd_index;
+    uint32_t last_pfd_index = pollfds.size() - 1;
+    uint32_t last_client_index = clients.size() - 1;
+
+    if (pollfd_index != last_pfd_index) {
+        std::swap(pollfds[pollfd_index], pollfds[last_pfd_index]);
+        clients[last_client_index].pfd_index = pollfd_index;
+    }
+    pollfds.pop_back();
+
+    if (cl_index != last_client_index) {
+        std::swap(clients[cl_index], clients[last_client_index]);
+    }
+    clients.pop_back();
+
+
+    for (auto& state : player_states) {
+        if (state.id == removal_index) {
+            std::swap(state, player_states.at(player_states.size() - 1));
+            player_states.pop_back();
+            break;
+        }
+    }
+
+}
