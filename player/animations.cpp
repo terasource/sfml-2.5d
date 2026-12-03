@@ -7,7 +7,7 @@
 
 AnimationHandler::AnimationHandler() :
     mCurrentFrameIndex(0), mCurrentTime(0.f), mAnimationTime(0.5),
-    mAnimationType(AnimationType::Walk),
+    mAnimationType(AnimationType::Idle),
     mMovementDirection(DirectionType::Right)
 {
 
@@ -42,29 +42,32 @@ void AnimationHandler::UpdateAnimation(AnimationType type, DirectionType mMoveme
 
 void AnimationHandler::UpdateAnimationStates(AnimationType animtype, DirectionType dirtype) {
     mAnimationType = animtype;
-    mMovementDirection = dirtype;
+
+    if (dirtype != DirectionType::none)
+        mMovementDirection = dirtype;
 }
 
 
-//refactor this dumbass logic.
-sf::IntRect& AnimationHandler::MovementAnimation(sf::Time& dt, bool moveState) {
+sf::IntRect& AnimationHandler::MovementAnimation(sf::Time& dt, DirectionType moveState) {
     //this function should only be responsible for movementanimation but now it loads the sprite too.
 
-    if (moveState) {}
+    mAnimationTime += dt.asSeconds();
 
-    if (1) {
+    if (moveState != DirectionType::none) {
+        //mStopTimer = 0;
+        //mAnimationTime = 0;
 
-        mStopTimer = 0;
-        mAnimationTime = 0;
-
-        mAnimationTime += dt.asSeconds();
+        //std::cout << "animation time = " << mAnimationTime << std::endl;
         if (mAnimationTime >= mAnimationSpeed) {
-            mAnimationTime = 0;
+            mAnimationTime -= mAnimationSpeed;
             mCurrentFrameIndex++;
         }
 
-        if (mCurrentFrameIndex >= animations[{mAnimationType, mMovementDirection}].size())
+        if (mCurrentFrameIndex >= animations[{mAnimationType, mMovementDirection}].size()) {
             mCurrentFrameIndex = 0;
+            //dtt.reset();
+        }
+
 
         if (mCurrentFrameIndex < animations[{mAnimationType, mMovementDirection}].size()) {
             mCurrentFrame = animations[{mAnimationType, mMovementDirection}][mCurrentFrameIndex];
@@ -76,7 +79,7 @@ sf::IntRect& AnimationHandler::MovementAnimation(sf::Time& dt, bool moveState) {
         //there is no animation cycle for iddle because i have no iddle animation now.
         //maybe i will have in the future so there will have to be modified
         mStopTimer += dt.asSeconds();
-
+        //std::cout << "stop timer = " << mStopTimer << std::endl;
         if (mStopTimer >= 0.15)
             mCurrentFrameIndex = 0;
 
@@ -85,6 +88,8 @@ sf::IntRect& AnimationHandler::MovementAnimation(sf::Time& dt, bool moveState) {
 
         if (mCurrentFrameIndex < animations[{mAnimationType, mMovementDirection}].size()) {
             mCurrentFrame = animations[{mAnimationType, mMovementDirection}][mCurrentFrameIndex];
+
+            //std::cout << "cfi = " << mCurrentFrameIndex << "at = " << static_cast<int>(mAnimationTime) << "md = " << static_cast<int>(mMovementDirection) << std::endl;
         }
 
     }

@@ -7,9 +7,9 @@
 // turn into a template class for every animations.
 
 enum class AnimationType {
-    Idle,
-    Walk,
-    Run,
+    Idle = 0,
+    Walk = 1,
+    Run = 2,
 };
 
 class AnimationHandler {
@@ -21,7 +21,7 @@ public:
     sf::IntRect mCurrentFrame;
     float mCurrentTime;
     float mAnimationTime;
-    float mAnimationSpeed;
+    float mAnimationSpeed = 0.075f;
 
     AnimationType mAnimationType;
     DirectionType mMovementDirection;
@@ -32,7 +32,7 @@ public:
     void AddAnimationFrame(AnimationType aType, DirectionType dType, int row, int column, int width, int height, int startIndex = 0);
     void UpdateAnimation(AnimationType type, DirectionType movementDirection);
 
-    sf::IntRect& MovementAnimation(sf::Time& dt, bool moveState);
+    sf::IntRect& MovementAnimation(sf::Time& dt, DirectionType moveState);
     void UpdateAnimationStates(AnimationType animtype, DirectionType dirtype);
     float mStopTimer;
     bool mWasMoving;

@@ -51,7 +51,7 @@ public:
 
     template <typename T>
     void add_collider(collider<T>& _collider) {
-        auto col_vec = std::get<std::vector<std::reference_wrapper<collider<T>>>>(_colliderslist);
+        auto& col_vec = std::get<std::vector<std::reference_wrapper<collider<T>>>>(_colliderslist);
 
         col_vec.push_back(_collider);
     }

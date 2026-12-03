@@ -17,7 +17,6 @@ public:
     void update(sf::Time& dt);
     void draw(sf::RenderWindow& mWindow);
     void applyState();
-    void set_movestate(bool moveState);
     sf::Vector2f getPosition();
     void MovementAnimation(sf::Time& dt);
     void IdleAnimation();
@@ -35,8 +34,8 @@ private:
     sf::Vector2f mDefaultPosition;
     sf::Vector2f mDefaultScale;
 
-    float speed;
-
+    float walking_speed = 6;
+    float running_speed = 6;
     AnimationType& mAnimationType;
     DirectionType& mMovementDirection;
 
@@ -50,7 +49,6 @@ private:
 
     sf::Vector2f movement;
     uint8_t my_character_id;
-    bool moveState = false;
 
 
     sf::FloatRect GetCharacterHitbox();

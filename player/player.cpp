@@ -6,7 +6,6 @@
 Player::Player(uint8_t id, playerState player_state, SpriteManager& m_spr_mngr, AnimationHandler& m_anim_handl) :
     mSpriteManager(m_spr_mngr), mAnimationHandler(m_anim_handl),
     mDefaultPosition(300.f, 300.f), mDefaultScale({ 2.5f, 2.5f }),
-    speed(300.f),
     mAnimationType(m_anim_handl.mAnimationType),
     mMovementDirection(m_anim_handl.mMovementDirection),
     mCharacterSprite(mSpriteManager.get_sprite("body::texture::base")),
@@ -64,22 +63,15 @@ void Player::applyState() {
     mCharacterHairSprite.set_position(cpos);
 }
 
-void Player::set_movestate(bool moveState) {
-    this->moveState = moveState;
-}
-
-
 void Player::update(sf::Time& dt) {
 
     this->dt = dt;
-    //applyState(hasFocus);
-    //IdleAnimation();
     applyState();
     auto characterPosition = mCharacterSprite.get_position();
     mCollider.set_position(characterPosition);
 
 
-    auto mCurrentFrame = mAnimationHandler.MovementAnimation(dt, moveState);
+    auto mCurrentFrame = mAnimationHandler.MovementAnimation(dt, mMovementDirection);
 
     mCharacterSprite.set_texture_rect(mCurrentFrame);
     mCharacterArmourSprite.set_texture_rect(mCurrentFrame);
@@ -100,29 +92,28 @@ std::pair<AnimationType, DirectionType> Player::getAnimState(const std::pair<pla
     float delta_x = states.second.playerpos.x - states.first.playerpos.x;
     float delta_y = states.second.playerpos.y - states.first.playerpos.y;
 
-    if (delta_x > 0)
-        std::cout << "states second = " << states.second.playerpos.x << "states first = " << states.first.playerpos.x << std::endl;
-
     //delta possibilites. 0idle 10walk 20run.
     //std::cout << "delta x =" << delta_x << std::endl;
     //std::cout << "delta y =" << delta_y << std::endl;
 
-    DirectionType dirtype = DirectionType::Left;
+    DirectionType dirtype = DirectionType::none;
     AnimationType animtype = AnimationType::Idle;
 
     //directiontype:
 
-    if (abs(delta_x) >= abs(delta_y)) {
+    if (abs(delta_x) > abs(delta_y)) {
         dirtype = ((delta_x > 0.0) ? DirectionType::Right : DirectionType::Left);
     }
     else {
-
         dirtype = ((delta_y > 0.0) ? DirectionType::Down : DirectionType::Up);
     }
 
+    if (delta_x == 0.f && delta_y == 0.f)
+        dirtype = DirectionType::none;
+
     //animationtype:
 
-    if (abs(delta_x) > 10.0 || abs(delta_y) > 10.0) {
+    if (abs(delta_x) > running_speed || abs(delta_y) > running_speed) {
         //std::cout << "running anim state " << std::endl;
         animtype = AnimationType::Run;
     }
@@ -130,18 +121,21 @@ std::pair<AnimationType, DirectionType> Player::getAnimState(const std::pair<pla
         //std::cout << "idle anim state" << std::endl;
         animtype = AnimationType::Idle;
     }
-    else if (abs(delta_x) == 10.0 || abs(delta_y) == 10.0) {
+    else if (abs(delta_x) == walking_speed || abs(delta_y) == walking_speed) {
         //std::cout << "walking anim state " << std::endl;
         animtype = AnimationType::Walk;
     }
 
-
+    //std::cout << "animtype = " << static_cast<int>(animtype) << "dirtype = " << static_cast<int>(dirtype) << std::endl;
     return { animtype, dirtype };
 }
 
 void Player::setAnimState(const std::pair<AnimationType, DirectionType>& states) {
     mAnimationType = states.first;
-    mMovementDirection = states.second;
+
+    if (states.second != DirectionType::none)
+        mMovementDirection = states.second;
+
     mAnimationHandler.UpdateAnimationStates(states.first, states.second);
 }
 
