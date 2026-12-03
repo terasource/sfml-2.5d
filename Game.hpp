@@ -33,7 +33,8 @@ private:
 
   std::unordered_map<int, AnimationHandler> mAnimationHandlerList;
 
-  Player* mainPlayer;
+  std::uint8_t mainPlayer_id = 0;
+
   std::unordered_map<int, Player> player_list;
   uint8_t client_player_id;
   std::vector<playerState> player_state_list;
@@ -65,7 +66,6 @@ private:
   sf::Text mFpsText;
 
   probs mProbs;
-  bool moveState = false;
   std::string jsonpath = "assets//Sample map.json";
 
 };

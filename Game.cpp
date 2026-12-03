@@ -24,26 +24,28 @@ Game::Game() :
         mAnimationHandlerList.at(client_player_id)
         ) });
 
-    mainPlayer = &player_list.at(client_player_id);
+    mainPlayer_id = client_player_id;
 
     std::cerr << "client player id = " << static_cast<int>(client_player_id) << std::endl;
 
     //initializing.
     for (size_t i = 0; i < msgs.size(); i++) {
 
-        auto it = player_list.find(msgs[i].readpid());
+        auto it = player_list.find(mainPlayer_id);
 
-        if (msgs[i].type() == messageType::playerState && it == player_list.end()) {
-            auto ps = msgs[i].readps();
-            std::cout << "111" << std::endl;
+        if (msgs[i].type() == messageType::playerSnapshot) {
 
-            auto animhandl = AnimationHandler();
-            mAnimationHandlerList.insert({ ps.id, animhandl });
+            auto psst = msgs[i].readpsst();
+            for (auto ps : psst.p_states) {
+                if (ps.id != it->second.get_player_id()) {
+                    auto animhandl = AnimationHandler();
+                    mAnimationHandlerList.insert({ ps.id, animhandl });
 
-            auto np = Player(ps.id, ps, mSpriteManager, mAnimationHandlerList.at(ps.id));
+                    auto np = Player(ps.id, ps, mSpriteManager, mAnimationHandlerList.at(ps.id));
 
-            player_list.insert({ ps.id,np });
-
+                    player_list.insert({ ps.id,np });
+                }
+            }
         }
     }
 
@@ -74,17 +76,13 @@ void Game::run() {
         if (mWindow.hasFocus()) {
             std::uint8_t movementflag = inputhandl.collectInput();
             //std::cout << "movement flag: " << std::bitset<8>(movementflag) << std::endl;
-
+            //std::uint8_t movementflag = 10;
             if (movementflag > 0) {
-                moveState = true;
                 client.send_movementflag(client_socket, movementflag);
                 //std::cout << "gitti olum paketler laaan sayi: " << sent_bytes << std::endl;
             }
-            else
-                moveState = false;
-        }
 
-        mainPlayer->set_movestate(moveState);
+        }
 
         auto frames = client.recv_all(client_socket, bytes, timetonexttick);
         auto msgs = client.crbs_to_msg(frames);
@@ -103,7 +101,14 @@ void Game::run() {
             }
         }
 
-        player_state_list = client.deserialize_playerstates(msgs, player_state_list);
+        auto new_states = client.deserialize_playerstates(msgs);
+
+        if (!new_states.p_states.empty())
+            player_state_list = new_states.p_states;
+
+
+
+
         //std::cout << "playerstatelist.size = " << player_state_list.size() << std::endl;
         for (auto player_state : player_state_list) {
             auto it = player_list.find(player_state.id);
@@ -115,8 +120,19 @@ void Game::run() {
                 auto animstate = it->second.getAnimState({ prev_state, player_state });
                 it->second.setAnimState(animstate);
             }
-
         }
+
+        if (std::find_if(msgs.begin(), msgs.end(), [&](const Message& msg_t) {
+            return msg_t.type() == messageType::playerSnapshot;
+            }) != msgs.end()) {
+            std::erase_if(player_list, [&](const auto& pair) {
+                return std::find_if(player_state_list.begin(), player_state_list.end(), [&](const auto& state) {
+                    return pair.first == state.id;
+                    }) == player_state_list.end();
+                });
+        }
+
+
 
         fpsTimer += dt;
 
@@ -167,7 +183,10 @@ void Game::render() {
     mWindow.clear();
 
     if (player_list.size() > 0) {
-        mView.setCenter({ std::round(mainPlayer->getPosition().x), std::round(mainPlayer->getPosition().y) });
+        auto it = player_list.find(mainPlayer_id);
+
+        if (it != player_list.end())
+            mView.setCenter({ std::round(it->second.getPosition().x), std::round(it->second.getPosition().y) });
     }
     mWindow.setView(mView);
 
