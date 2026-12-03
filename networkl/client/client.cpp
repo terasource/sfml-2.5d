@@ -29,8 +29,6 @@ ssize_t Client::send_all(int& socket, const Message& msg) {
 std::vector<std::vector<uint8_t>> Client::recv_all(int& scket, int& bytes_processed, int timeout) {
     std::vector<std::vector<uint8_t>> frames;
     std::vector<uint8_t> frame;
-    std::vector<uint8_t> temp_buffer(512);
-    size_t bytes_to_processed = 0;
     int total_bytes_processed = 0;
     PacketReader pr(temp_buffer);
 
@@ -47,6 +45,17 @@ std::vector<std::vector<uint8_t>> Client::recv_all(int& scket, int& bytes_proces
 
         if (ret == 0)
             break;
+
+
+        if (pfd.revents & POLLNVAL) {
+            std::cout << "POLNVAL" << std::endl;
+            break;
+        }
+
+        if (pfd.revents & POLLHUP) {
+            std::cout << "POLLHUP" << std::endl;
+            break;
+        }
 
         if (pfd.revents & POLLIN) {
             int received = recv(scket, temp_buffer.data() + bytes_to_processed, 512 - bytes_to_processed, 0);
@@ -86,7 +95,6 @@ std::vector<std::vector<uint8_t>> Client::recv_all(int& scket, int& bytes_proces
 
             if (received == -1) {
                 perror("recv");
-                std::exit(1);
             }
 
             //std::cout << "received bytes = " << total_received_bytes << " remaining bytes = " << bytes_to_receive << std::endl;  
@@ -164,13 +172,33 @@ std::vector<Message> Client::crbs_to_msg(const std::vector<std::vector<std::uint
             break;
         }
 
+        case messageType::playerSnapshot: {
+            pr.read_uint32(); //length
+            pr.read_uint8(); //type
+            uint8_t count = pr.read_uint8(); //count
+
+            msg.write(count);
+            for (int i = 0; i < count; i++) {
+                uint8_t id = pr.read_uint8();
+                float pos_x = pr.read_float();
+                float pos_y = pr.read_float();
+
+                msg.write(id);
+                msg.write(pos_x);
+                msg.write(pos_y);
+            }
+
+            msg.finalize();
+            break;
+        }
+
         case messageType::test_mix: {
 
             break;
         }
 
         }
-        msg_vector.push_back(msg);
+        msg_vector.push_back(std::move(msg));
     }
 
     return msg_vector;
@@ -187,10 +215,13 @@ int Client::initialize_client() {
 
     int client_socket = socket(server_info->ai_family, server_info->ai_socktype, server_info->ai_protocol);
 
+
     if (client_socket == -1)
         perror("socket");
 
     connect(client_socket, server_info->ai_addr, server_info->ai_addrlen);
+
+    freeaddrinfo(server_info);
 
     return client_socket;
 }
@@ -206,7 +237,7 @@ int Client::get_player_id(const std::vector<Message>& msgs) {
 
     uint8_t p_id = 0;
 
-    for (Message msg : msgs) {
+    for (const Message& msg : msgs) {
         if (msg.type() == messageType::playerID) {
             p_id = msg.readpid();
         }
@@ -251,27 +282,23 @@ ssize_t Client::send_movementflag(int& client_socket, std::uint8_t movementflag)
 }
 
 
-std::vector<playerState> Client::deserialize_playerstates(std::vector<Message>& msg_buffer, std::vector<playerState>& player_state_list) {
+payloads::playerSnapshot Client::deserialize_playerstates(std::vector<Message>& msg_buffer) {
+
+    payloads::playerSnapshot return_vec;
 
     for (auto& msg : msg_buffer) {
 
-        if (msg.type() == messageType::playerState) {
-            auto ps_buffer = msg.readps();
+        if (msg.type() == messageType::playerSnapshot) {
+            auto ps_buffer = msg.readpsst();
 
-            auto it = std::find_if(player_state_list.begin(), player_state_list.end(), [&](const playerState& player_state) {
-                return player_state.id == ps_buffer.id;
-                });
-
-            if (it != player_state_list.end()) {
-                *it = playerState(ps_buffer.id, ps_buffer.playerpos.x, ps_buffer.playerpos.y);
+            for (size_t i = 0; i < ps_buffer.p_states.size(); i++) {
+                std::cout << "id = " << ps_buffer.p_states[i].id << "x = " << ps_buffer.p_states[i].playerpos.x << "y = " << ps_buffer.p_states[i].playerpos.y << std::endl;
             }
-            else {
-                player_state_list.push_back(playerState(ps_buffer.id, ps_buffer.playerpos.x, ps_buffer.playerpos.y));
-            }
+            return_vec = ps_buffer;
         }
     }
 
-    return player_state_list;
+    return return_vec;
 }
 
 

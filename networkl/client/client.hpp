@@ -12,6 +12,10 @@
 #include "algorithm"
 
 class Client {
+private:
+    std::vector<uint8_t> temp_buffer = std::vector<uint8_t>(512);
+    size_t bytes_to_processed = 0;
+
 public:
     ssize_t send_all(int& socket, const Message& msg);
     ssize_t send_movementflag(int& client_socket, std::uint8_t movementflag);
@@ -25,6 +29,6 @@ public:
     void client_handle_input(int& client_socket);
 
     int get_player_id(const std::vector<Message>& msgs);
-    std::vector<playerState> deserialize_playerstates(std::vector<Message>& msg_buffer, std::vector <playerState>& player_state_list);
+    payloads::playerSnapshot deserialize_playerstates(std::vector<Message>& msg_buffer);
 
 };
