@@ -14,6 +14,9 @@ std::uint8_t PacketReader::read_uint8() {
     // returns the offset index and increase offset by 1.
 
 
+    if (offset > buffer.size() - 1)
+        return 0;
+
     return buffer[offset++];
 }
 
@@ -21,11 +24,14 @@ std::uint8_t PacketReader::read_uint8() {
 // solution so now no needed but maybe later i would use idk so ill leave it.
 std::uint8_t PacketReader::read_uint8_at(size_t index) {
 
-    // too bad casting int to uint8_t this is not going to work
+
     return buffer[index];
 }
 
 std::uint32_t PacketReader::read_uint32() {
+
+    if (offset > buffer.size() - 1)
+        return 0;
 
     std::uint32_t return_buff = 0;
     int len = sizeof(uint32_t) / sizeof(uint8_t);
@@ -70,6 +76,10 @@ std::uint32_t PacketReader::read_uint32_at(std::size_t index) {
 
 
 std::string PacketReader::read_string(size_t len) {
+
+    if (offset > buffer.size() - 1)
+        return 0;
+
     std::string str_buff;
 
     for (size_t i = offset; i < offset + len; i++) {
@@ -82,6 +92,9 @@ std::string PacketReader::read_string(size_t len) {
 
 
 float PacketReader::read_float() {
+
+    if (offset > buffer.size() - 1)
+        return 0;
 
     uint32_t read_buff = read_uint32();
     float float_buff = std::bit_cast<float>(read_buff);

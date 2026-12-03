@@ -25,6 +25,11 @@ struct payloads {
         uint8_t inputflag;
     };
 
+    struct playerSnapshot {
+        uint8_t count;
+        std::vector<playerState> p_states;
+    };
+
 };
 
 
@@ -35,6 +40,7 @@ enum class messageType : std::uint8_t {
     playerInput = 1,
     playerState = 4,
     playerChat = 2,
+    playerSnapshot = 6,
     test_mix = 7
 };
 
@@ -48,8 +54,6 @@ private:
     std::uint32_t length = 0;
     messageType _type;
 
-    PacketWriter writer;
-    PacketReader reader;
     std::string payload;
     std::vector<std::uint32_t> str_lens;
 
@@ -58,8 +62,7 @@ public:
     Message(messageType type);
 
     //look about this after
-    //Message(const Message&) = delete;
-    Message& operator =(Message&) = delete;
+
     void write(std::uint8_t message);
     void write(std::uint32_t message);
     void write(std::string message);
@@ -70,7 +73,9 @@ public:
     playerState readps();
     payloads::playerInput readpi();
     payloads::playerJoin readpj();
-    uint8_t readpid();
+    payloads::playerSnapshot readpsst();
+    uint8_t readpid() const;
+
     void print();
     const std::vector<std::uint8_t>& data() const;
     const messageType& type() const;

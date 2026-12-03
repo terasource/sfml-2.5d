@@ -25,25 +25,25 @@
 
 // implement a write_playerstate message to frame its payload and send it from server to client and read.
 
-Message::Message(messageType type) : writer(buffer), reader(buffer) {
+Message::Message(messageType type) {
     // backpatching
-    writer.write_uint32(length);
+    PacketWriter(buffer).write_uint32(length);
 
     this->_type = type;
-    writer.write_uint8(static_cast<uint8_t>(type));
+    PacketWriter(buffer).write_uint8(static_cast<uint8_t>(type));
     //std::cout << "type at constructor is = " << reinterpret_cast<const uint8_t*>(typeid(type).name()) << std::endl;
 
 }
 //uint8_t overload
 void Message::write(std::uint8_t message) {
 
-    writer.write_uint8(message);
+    PacketWriter(buffer).write_uint8(message);
 }
 
 //uint32_t overload
 void Message::write(std::uint32_t message) {
 
-    writer.write_uint32(message);
+    PacketWriter(buffer).write_uint32(message);
 }
 
 // string overload
@@ -52,7 +52,7 @@ void Message::write(std::string message) {
     // maybe later i can map this message length with the message itself but i need to check tradeoffs
     str_lens.push_back(message.length());
     // enum class has been defined as a uint8_t aswell idk why i had to need cast it to again.
-    writer.write_string(message);
+    PacketWriter(buffer).write_string(message);
 }
 
 
@@ -62,10 +62,10 @@ void Message::write(float message) {
     //std::uint32_t bits_to_write = std::__bit_cast<std::uint32_t>(message);
     //writer.write_uint32(bits_to_write);
 
-    writer.write_float(message);
+    PacketWriter(buffer).write_float(message);
 }
 
-uint8_t Message::readpid() {
+uint8_t Message::readpid() const {
     PacketReader pr(buffer);
 
     //headers
@@ -91,6 +91,31 @@ playerState Message::readps() {
     playerstate.playerpos.y = pr.read_float();
 
     return playerstate;
+}
+
+payloads::playerSnapshot Message::readpsst() {
+    payloads::playerSnapshot p_snapshot;
+    PacketReader pr(buffer);
+
+    //headers
+    pr.read_uint32();
+    pr.read_uint8();
+    p_snapshot.count = pr.read_uint8();
+
+    std::cout << "count in readpsst = " << static_cast<int>(p_snapshot.count) << std::endl;
+
+    for (size_t i = 0; i < p_snapshot.count; i++) {
+
+        uint8_t id = pr.read_uint8();
+        float pos_x = pr.read_float();
+        float pos_y = pr.read_float();
+
+        playerState npst(id, pos_x, pos_y);
+
+        p_snapshot.p_states.emplace_back(npst);
+    }
+
+    return p_snapshot;
 }
 
 payloads::playerInput Message::readpi() {
@@ -138,6 +163,7 @@ Message Message::read() {
 
 void Message::print() {
 
+    PacketReader reader(buffer);
     switch (_type) {
 
     case messageType::test_mix:
@@ -170,18 +196,19 @@ void Message::print() {
     case messageType::playerChat:
         std::cout << "not done yet in message cpp" << std::endl;
         break;
+    case messageType::playerSnapshot:
+        std::cout << "not done yet in message cpp" << std::endl;
+        break;
     }
 
-
 }
-
 
 void Message::finalize() {
 
     //maybe i can include the type to a length in the future but now i dont want it to.
     length = buffer.size() - sizeof(_type) - sizeof(length);
 
-    writer.write_uint32_at(0, length);
+    PacketWriter(buffer).write_uint32_at(0, length);
 
     size = buffer.size() * sizeof(uint8_t);
 
